@@ -1,6 +1,14 @@
 # 01_vision/deploy — RK3588（鲁班猫 4）部署
 
-把 `runs/2025h_synth/weights/best.onnx` 转成 `best.rknn`，并在板子上跑推理。
+把 `runs/2025h_real_v2/weights/best.onnx` 转成 `.rknn`，并在板子上跑推理。
+
+| 脚本 | 跑在哪 | 作用 |
+|---|---|---|
+| `split_output_onnx.py` | PC | 把单输出拆成 `boxes` + `scores`，解决 int8 分数被量化吃掉（§10） |
+| `convert_rknn.py` | Ubuntu x86 | ONNX → RKNN（FP16 / int8） |
+| `rknn_inference.py` | 板子 | 单图/目录/视频推理，`--benchmark` 测纯推理耗时 |
+| `rknn_realtime.py` | 板子 | 实时相机推理，录像 + JSONL + 裁剪 + 曝光控制（§11） |
+| `board_test.ps1` | Windows | 一键推送 + 校验 + 跑通（§8） |
 
 ## 0. 先看清这个模型的实际输出
 
@@ -195,9 +203,12 @@ cat /sys/kernel/debug/rknpu/load
 | 版本 | runtime / lite 均 ≥ 2.3.x，与转模型用的 toolkit 同版本 | 换 rknn-toolkit-lite2 版本，或回 x86 用同版本重转 |
 | md5 | 与 PC 端一致 | 重新 scp（别用二进制模式被改写的 FTP） |
 | 单图检出 | 类别/数量与 PC 上 `best.onnx` 一致（差 1 个框可接受） | 见 8.5 |
-| 速度（FP16 三核） | ≤ 40 ms/帧（≥25 fps） | 走 int8，或降到 512 输入 |
-| 速度（int8 三核） | ≤ 20 ms/帧（≥50 fps） | 检查是否只跑单核、是否降频 |
+| 速度（纯推理，`--benchmark`） | FP16 三核 ≤ 40 ms/帧；int8 三核目标 ≤ 20 ms/帧（**估算值，未实测**） | 走 int8，或降到 512 输入 |
+| 速度（端到端，实时脚本） | int8 单核 **实测 43.9 ms/帧 ≈ 22.8 FPS**（含采集/编码/显示，见 `docs/2026-12-04-板端首通.md`） | 小模型优先试单核；单核常比三核快 |
 | 温度 | benchmark 前后温差 < 10°C，未触发降频 | 加散热/风扇，缩短连续推理 |
+
+> **两个口径别混**：`--benchmark` 报的是纯推理时间；`rknn_realtime.py` 的 FPS 是端到端
+> （采集 + 预处理 + 推理 + 后处理 + 绘制/编码）。做巡查节奏设计时用端到端那个数。
 
 ### 8.5 板端对不上 PC 时的排查顺序
 
@@ -286,6 +297,47 @@ python3 rknn_inference.py --model best_fp_2out.rknn --source test.jpg --json fp.
 |---|---|
 | 分数是否恢复 | int8 输出里有 `peacock 0.8x` 这种分数，而不是全 0 |
 | 与 FP16 一致 | 同一张图 `--json` 的类别/数量相同，分数差 < 0.05 |
-| 速度 | 三核 int8 到 **12~20 ms/帧**（50~80 fps） |
+| 速度 | 纯推理 `--benchmark`：int8 目标 ≤ 20 ms/帧（**估算**）；端到端 `rknn_realtime.py`：**实测 43.9 ms/帧 ≈ 22.8 FPS（单核）** |
 
+> 该方案已在板上端到端验证：`best_int8_split.rknn` 在 RK3588S 上检出
+> tiger 0.84 / wolf 0.81，框贴合。完整记录见 `docs/2026-12-04-板端首通.md`。
 > 若 int8 分数仍异常，再用 `--analysis` 看逐层误差，多半是校准集太少或与场景差异太大。
+
+## 11. 板端实时推理：`rknn_realtime.py`
+
+离线脚本（`rknn_inference.py`）是"验证一张图"，`rknn_realtime.py` 是"边跑边看 / 边录"。
+两者**共用同一套 decode**（直接 import），不会出现两份实现漂移。
+
+```bash
+# 实时预览
+python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
+    --core 0 --exposure 1200 --gain 60 --conf 0.25
+
+# 飞行录制（无桌面 / SSH 时用 --no-show）
+python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
+    --core 0 --exposure 1200 --gain 60 --crop 0.5 --conf 0.20 \
+    --no-show --save-video flight.mp4 --jsonl flight.jsonl --snapshot-every 30
+```
+
+| 参数 | 实测 / 建议值 | 说明 |
+|---|---|---|
+| `--source` | `mipi` / `usb` / 序号 / 视频文件 | `mipi` 先试 GStreamer，失败退 v4l2 |
+| `--dev` | `/dev/video11` | MIPI 设备节点 |
+| `--core` | **0** | 小模型单核比三核快（三核切分有开销） |
+| `--exposure` / `--gain` | **1200 / 60** | 实测亮度 92.7、过曝 1.81% |
+| `--crop` | `1.0`（默认）/ `0.5` | 居中裁剪；**会改变等效 FOV**，见下 |
+| `--jsonl` | — | 每帧一行，坐标已换算回整帧，便于复盘与对齐 |
+| `--snapshot-every` | `30` | 每 N 帧存一张带框图到 `snapshots/` |
+
+### crop 与 fov 的耦合（务必成对改）
+
+| crop | 等效 FOV（原始 66°） | 1.2 m 处地面宽 |
+|---|---|---|
+| 1.0 | 66.0° | 1.559 m |
+| **0.5** | **36.0°** | **0.779 m** |
+
+用 `--crop 0.5` 时，归格必须传 `-p fov_deg:=36.0`（`cell_mapper_node` 默认是 66）。
+若忘记改，地面覆盖会算成 2 倍，所有目标错位约 1.5 格。脚本启动时会打印应使用的 fov 值。
+
+> 采集与 ISP 控制部分（`open_capture()` / `apply_isp()`）按 RK3588 常规做法实现，
+> 与原板上文件若不一致，以板上实测为准；这两个函数与解码逻辑解耦，改它们不影响精度。
