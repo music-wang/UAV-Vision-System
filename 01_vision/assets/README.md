@@ -23,6 +23,7 @@
 | `synth_samples.jpg` | 6 张合成训练样本拼图（含机身偏航、光照不均、噪声、地图外地面） |
 | `predict_demo.jpg` / `predict_demo2.jpg` | 训练后的预测可视化（YOLO11n，10 轮，CPU） |
 | `mission_scene.jpg` | `sim_mission.py` 的任务场地：禁飞区 A8B2~A8B4 + 8 只动物 + 牛耕式航线
+| `board_first_light_20261204.jpg` | **板端首次跑通证据**：鲁班猫 4 + `best_int8_split.rknn` 实测，tiger 0.84 / wolf 0.81（彩色印刷卡，反光桌面）。原始帧为 1600×900 显示图；记录见 `docs/2026-12-04-板端首通.md` |
 
 重新生成：
 
