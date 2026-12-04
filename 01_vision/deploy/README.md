@@ -321,13 +321,30 @@ python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
 
 | 参数 | 实测 / 建议值 | 说明 |
 |---|---|---|
-| `--source` | `mipi` / `usb` / 序号 / 视频文件 | `mipi` 先试 GStreamer，失败退 v4l2 |
+| `--source` | `mipi` / `usb` / 序号 / 视频文件 | `mipi` 依次尝试 **v4l2-ctl** → GStreamer → OpenCV V4L2 |
 | `--dev` | `/dev/video11` | MIPI 设备节点 |
+| `--width` / `--height` | **3840 / 2160** | IMX415 原生；请求更小尺寸需 ISP 缩放，可能失败 |
 | `--core` | **0** | 小模型单核比三核快（三核切分有开销） |
 | `--exposure` / `--gain` | **1200 / 60** | 实测亮度 92.7、过曝 1.81% |
 | `--crop` | `1.0`（默认）/ `0.5` | 居中裁剪；**会改变等效 FOV**，见下 |
-| `--jsonl` | — | 每帧一行，坐标已换算回整帧，便于复盘与对齐 |
+| `--jsonl` / `--json` | — | 等价别名；每帧一行，坐标已换算回整帧 |
 | `--snapshot-every` | `30` | 每 N 帧存一张带框图到 `snapshots/` |
+| `--save-video` | — | mp4 录制（尺寸按裁剪后） |
+
+> **板上 OpenCV 4.9.0 没有编译 GStreamer**（`CAP_GSTREAMER` 不可用），而 V4L2 后端读
+> NV12 会退化成 640×480 且出不了图。所以 MIPI 走 `v4l2-ctl --stream-to=-` 子进程拿裸
+> NV12、自己转 BGR —— 脚本里 `MipiCapture` 就是这个，**这是板上唯一可靠的路**。
+> 需要 `v4l-utils`（`apt install v4l-utils`）。
+
+### 两个口径别混（性能）
+
+| 口径 | 实测 |
+|---|---|
+| 纯 NPU 推理（`--benchmark`，core 0） | **43.9 ms/帧** |
+| 端到端实时（含抓帧/转换/后处理/绘制） | 约 **39 ms ≈ 25.6 FPS** |
+
+> 早期写的「22.8 FPS」= 1000/43.9，是纯推理换算值，**不是端到端实测**。
+> 规划 300s 巡查节奏时用端到端那个数。
 
 ### crop 与 fov 的耦合（务必成对改）
 

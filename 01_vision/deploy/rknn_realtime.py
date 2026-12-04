@@ -5,19 +5,23 @@
 解码逻辑**直接 import** `rknn_inference.py` 里的 letterbox / decode / draw / run_npu，
 保证与离线脚本、ROC 侧 ROS 节点同源（不会出现第二套 decode 慢慢漂移）。
 
-STATUS：参数与流程依据 2026-12-04 板上实测（tiger 0.84 / wolf 0.81），
-        但**相机采集与 ISP 控制部分是按 RK3588 常规做法重建的**，
-        与原板上文件若有差异，以板上实测为准；差异点集中在
-        `open_capture()` 与 `apply_isp()` 两个函数，改它们不影响解码。
+STATUS：参数与流程依据 2026-12-04 板上实测（tiger 0.84 / wolf 0.81）。
+        相机采集走**多路回退**，按板上实际能力自动选：
+          ① v4l2-ctl 子进程读 NV12（板上 OpenCV 4.9.0 **没有 GStreamer**，这是主路径）
+          ② GStreamer 管线（若 OpenCV 编译了 GStreamer）
+          ③ cv2.VideoCapture + V4L2（仅部分驱动可用）
 
 用法（板上）：
   python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \\
       --core 0 --exposure 1200 --gain 60 --conf 0.25
 
-  # 飞行录制版
+  # 飞行录制版（--json 是 --jsonl 的别名，两版脚本都能用）
   python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \\
       --core 0 --exposure 1200 --gain 60 --crop 0.5 --conf 0.20 \\
-      --no-show --save-video flight.mp4 --jsonl flight.jsonl --snapshot-every 30
+      --no-show --save-video flight.mp4 --json flight.jsonl --snapshot-every 30
+
+分辨率：默认 **3840×2160**（IMX415 原生）。请求更小尺寸需要 ISP 缩放，可能失败或
+        返回非预期尺寸；要用小尺寸请先 `v4l2-ctl --list-formats-ext` 确认。
 
 注意 crop：
   --crop 0.5 会把视场角减半（66° → 36°）。**归格时必须把 fov_deg 一并改小**，
@@ -45,6 +49,58 @@ CORE_MASK = {"0": "NPU_CORE_0", "1": "NPU_CORE_1", "2": "NPU_CORE_2", "012": "NP
 
 
 # ---------------- 相机 ----------------
+
+class MipiCapture:
+    """用 `v4l2-ctl` 子进程读 MIPI 的 NV12 流。
+
+    为什么不用 OpenCV：板上 OpenCV 4.9.0 **没有编译 GStreamer**（CAP_GSTREAMER=False），
+    而 V4L2 后端读 NV12 会退化成 640×480 且出不了图。
+    `v4l2-ctl --stream-to=-` 直接吐裸 NV12，自己做 NV12→BGR 最稳。
+
+    接口与 cv2.VideoCapture 对齐（isOpened / read / release），便于上层无差别使用。
+    """
+
+    def __init__(self, dev: str = "/dev/video11", w: int = 3840, h: int = 2160):
+        self.w, self.h = int(w), int(h)
+        self.fsize = self.w * self.h * 3 // 2          # NV12 = Y + 半尺寸 UV
+        self.proc = subprocess.Popen(
+            ["v4l2-ctl", "-d", dev,
+             f"--set-fmt-video=width={self.w},height={self.h},pixelformat=NV12",
+             "--stream-mmap", "--stream-count=0", "--stream-to=-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+    def isOpened(self) -> bool:                          # noqa: N802 - 对齐 cv2 命名
+        return self.proc.poll() is None
+
+    def read(self):
+        """读满一帧 NV12 -> (ok, BGR)。管道可能返回短读，这里循环凑满。"""
+        chunks, need = [], self.fsize
+        while need > 0:
+            buf = self.proc.stdout.read(need)
+            if not buf:
+                return False, None
+            chunks.append(buf)
+            need -= len(buf)
+        yuv = np.frombuffer(b"".join(chunks), np.uint8).reshape(self.h * 3 // 2, self.w)
+        return True, cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_NV12)
+
+    def get(self, prop):                                 # 兼容 cv2 接口
+        return 0.0
+
+    def set(self, prop, val):                            # 兼容 cv2 接口
+        return False
+
+    def release(self) -> None:
+        try:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                self.proc.wait(timeout=2)
+        except Exception:                                # noqa: BLE001
+            try:
+                self.proc.kill()
+            except Exception:                            # noqa: BLE001
+                pass
+
 
 def apply_isp(dev: str, exposure: int, gain: int, verbose: bool = True) -> None:
     """用 v4l2-ctl 设置曝光/增益（RK3588 ISP 上通常叫 exposure / analogue_gain 或 gain）。
@@ -79,11 +135,25 @@ def apply_isp(dev: str, exposure: int, gain: int, verbose: bool = True) -> None:
             pass
 
 
-def open_capture(args) -> cv2.VideoCapture:
+def open_capture(args):
     src = str(args.source)
 
-    # ① MIPI：先试 GStreamer（RK3588 上最稳），再退 v4l2
+    # ① MIPI：v4l2-ctl 主路径 -> GStreamer -> OpenCV V4L2
     if src == "mipi":
+        try:
+            cap = MipiCapture(args.dev, args.width, args.height)
+            ok, frame = cap.read()                       # 立刻验证能出帧
+            if ok and frame is not None:
+                print(f"[CAM] v4l2-ctl 打开 {args.dev}  {args.width}x{args.height} NV12")
+                cap._first_frame = frame                 # 省掉第一帧，避免丢
+                return cap
+            print("[CAM] v4l2-ctl 未出帧，尝试 GStreamer")
+            cap.release()
+        except FileNotFoundError:
+            print("[CAM] 系统没有 v4l2-ctl（apt install v4l-utils），尝试其它方式")
+        except Exception as exc:                         # noqa: BLE001
+            print(f"[CAM] v4l2-ctl 失败：{exc}")
+
         pipelines = [
             f"v4l2src device={args.dev} io-mode=4 ! "
             f"video/x-raw,format=NV12,width={args.width},height={args.height},framerate=30/1 ! "
@@ -100,12 +170,14 @@ def open_capture(args) -> cv2.VideoCapture:
             cap.release()
         cap = cv2.VideoCapture(args.dev, cv2.CAP_V4L2)
         if not cap.isOpened():
-            raise SystemExit(f"打不开 MIPI 设备 {args.dev}（GStreamer 与 v4l2 都失败）\n"
-                             f"查：ls -l /dev/video*；v4l2-ctl --list-devices")
+            raise SystemExit(
+                f"打不开 MIPI 设备 {args.dev}（v4l2-ctl / GStreamer / V4L2 都失败）\n"
+                f"排查：ls -l /dev/video*；v4l2-ctl --list-devices；"
+                f"v4l2-ctl -d {args.dev} --list-formats-ext")
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        print(f"[CAM] V4L2 打开 {args.dev}")
+        print(f"[CAM] V4L2 打开 {args.dev}（可能在缩放或读不到帧，优先用 v4l2-ctl）")
         return cap
 
     # ② USB 摄像头（序号）或 ③ 视频文件
@@ -151,8 +223,8 @@ def main() -> None:
     ap.add_argument("--model", required=True, help="best_int8_split.rknn / best_fp.rknn")
     ap.add_argument("--source", default="mipi", help="mipi | usb | 摄像头序号 | 视频文件")
     ap.add_argument("--dev", default="/dev/video11", help="MIPI 设备节点")
-    ap.add_argument("--width", type=int, default=1280)
-    ap.add_argument("--height", type=int, default=960)
+    ap.add_argument("--width", type=int, default=3840, help="IMX415 原生 3840")
+    ap.add_argument("--height", type=int, default=2160, help="IMX415 原生 2160")
     ap.add_argument("--core", default="0", help="NPU 核心 0/1/2/012（小模型单核更快）")
     ap.add_argument("--exposure", type=int, default=0, help="曝光（0=不动）；实测 1200")
     ap.add_argument("--gain", type=int, default=0, help="增益（0=不动）；实测 60")
@@ -162,7 +234,8 @@ def main() -> None:
     ap.add_argument("--iou", type=float, default=0.45)
     ap.add_argument("--no-show", action="store_true", help="不弹窗（无桌面/SSH 时用）")
     ap.add_argument("--save-video", default="", help="录制成 mp4")
-    ap.add_argument("--jsonl", default="", help="每帧检测结果写一行 JSON")
+    ap.add_argument("--jsonl", "--json", dest="jsonl", default="",
+                    help="每帧检测结果写一行 JSON（--json 为别名，兼容板上旧脚本）")
     ap.add_argument("--snapshot-every", type=int, default=0, help="每 N 帧存一张带框图")
     ap.add_argument("--max-frames", type=int, default=0, help="跑 N 帧后退出（0=不限）")
     args = ap.parse_args()
@@ -176,7 +249,13 @@ def main() -> None:
     if rknn.load_rknn(args.model) != 0:
         raise SystemExit(f"load_rknn 失败：{args.model}")
     mask_name = CORE_MASK.get(str(args.core), "NPU_CORE_0")
-    if rknn.init_runtime(core_mask=getattr(RKNNLite, mask_name)) != 0:
+    mask = getattr(RKNNLite, mask_name, None)
+    if mask is None:                                  # 老版本 rknnlite 可能没有对应常量
+        print(f"[NPU] 该 rknnlite 没有 {mask_name}，退回自动选择核心")
+        ret = rknn.init_runtime()
+    else:
+        ret = rknn.init_runtime(core_mask=mask)
+    if ret != 0:
         raise SystemExit("init_runtime 失败（NPU 驱动/runtime 版本是否匹配？）")
     print(f"[NPU] {args.model}  core={args.core}")
 
@@ -192,6 +271,9 @@ def main() -> None:
         apply_isp(args.dev, args.exposure, args.gain)
 
     cap = open_capture(args)
+    pending = getattr(cap, "_first_frame", None)     # v4l2-ctl 开流时预读了一帧，别丢
+    if pending is not None:
+        cap._first_frame = None
     writer = None
     jsonl_f = None
     if args.save_video:
@@ -209,7 +291,11 @@ def main() -> None:
     n, fps, t_prev = 0, 0.0, time.time()
     try:
         while True:
-            ok, frame = cap.read()
+            if pending is not None:
+                ok, frame = True, pending
+                pending = None
+            else:
+                ok, frame = cap.read()
             if not ok:
                 print("[CAM] 读帧失败，退出")
                 break
