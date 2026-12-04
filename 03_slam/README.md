@@ -32,11 +32,52 @@
 
 ## 现状
 
-骨架，无代码。
+- 骨架，**无真实定位代码**（`gps_pose_node` 未写，等 PX4↔ROS2 的 `/fmu/*` 诊断结果）。
+- 已有一个**假位姿工具** `tools/fake_pose_pub.py`，可在没有 GPS/雷达时驱动 `/uav/pose`。
+
+## tools/fake_pose_pub.py —— 假位姿发布
+
+发布 `/uav/pose`（`uav_vision_interfaces/UavPose`），轨迹在**场地坐标系**里生成，
+常量与 `01_vision/scripts/cell_mapper.py` 完全一致（格区 450×350，格心 50..450 / 50..350）。
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `mode` | `zigzag` | `static` / `lineA` / `lineB` / `circle` / `zigzag` |
+| `rate` | `10.0` | 发布频率 Hz |
+| `speed_cm_s` | `30.0` | 线速度 cm/s |
+| `radius_cm` | `100.0` | `circle` 半径 |
+| `yaw_deg` | `0.0` | 固定偏航（deg，图像系逆时针为正） |
+| `yaw_follow` | `false` | 按速度方向自动算偏航 |
+| `alt_cm` | `120.0` | 高度 |
+| `valid` | `true` | 置 `false` 可测「位姿失效不归格」 |
+| `noise_cm` | `0.0` | 加性高斯噪声（模拟 GPS 抖动） |
+| `dropout_pct` | `0.0` | 周期性丢点百分比（模拟掉星） |
+| `dropout_period` | `2.0` | 丢点周期（秒） |
+
+```bash
+# 牛耕式扫全场（覆盖 63 格），回归测试用
+python3 03_slam/tools/fake_pose_pub.py --ros-args -p mode:=zigzag -p speed_cm_s:=60
+
+# 模拟 GPS 抖 ±30cm
+python3 03_slam/tools/fake_pose_pub.py --ros-args -p mode:=lineA -p noise_cm:=30
+
+# 模拟每 2 秒掉 1 秒（验证失效帧不归格）
+python3 03_slam/tools/fake_pose_pub.py --ros-args -p dropout_pct:=50 -p dropout_period:=2.0
+
+# 零依赖自测（不装 ROS 也能跑）
+python3 03_slam/tools/fake_pose_pub.py --selftest
+```
+
+自测覆盖：格心常量、`cell_of` 自洽、`lineA` 覆盖 9 列、`zigzag` 覆盖全部 63 格、
+偏航四方向（右 0° / 上 +90° / 下 -90° / 左 ±180°）、`circle` 不出格区。
+
+> 偏航约定与 `cell_mapper` 一致：图像系 y 向下、逆时针为正，`yaw = atan2(-vy, vx)`。
 
 ## 待办
 
 - [ ] 场地实测：黑线/网格线在不同光照下的可探测性
 - [ ] 选定主方案 + 备份方案，写方案对比到 `docs/`
-- [ ] 输出 `map`→`base_link` 的 TF 与 `/uav/pose`
+- [x] 假位姿工具 `tools/fake_pose_pub.py`（无 GPS 时驱动归格链路）
+- [ ] `gps_pose_node`：PX4 `VehicleLocalPosition` → 场地坐标 → `/uav/pose`（等 `/fmu/*` 诊断）
+- [ ] 输出 `map`→`base_link` 的 TF
 - [ ] 静态/动态精度测试（打点误差、漂移率）
