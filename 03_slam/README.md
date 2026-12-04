@@ -73,6 +73,55 @@ python3 03_slam/tools/fake_pose_pub.py --selftest
 
 > 偏航约定与 `cell_mapper` 一致：图像系 y 向下、逆时针为正，`yaw = atan2(-vy, vx)`。
 
+## tools/offline_regression.py —— 归格一键回归
+
+把「相机在动、动物在地上不动」这个场景**离线复现**：本工具按 zigzag 发 `/uav/pose`，
+同时把 63 只动物（每格一只）的场地坐标**反投影**成像素坐标发到 `/vision/detection`，
+再订阅 `/vision/cells` 与期望的 63 格比对。
+
+```
+本工具 ── /uav/pose ──────┐
+        ── /vision/detection ──► cell_mapper_node ──► /vision/cells ──► 本工具比对
+```
+
+反投影是 `cell_mapper.px_to_map` 的**严格逆运算**，理想情况下每个动物都回到自己的格。
+
+```bash
+# 一键（自动拉起 cell_mapper_node，跑 90s 后给结论）
+python3 03_slam/tools/offline_regression.py --spawn
+
+# 分开跑
+ros2 run uav_vision_control cell_mapper_node --ros-args -p fov_deg:=66.0
+python3 03_slam/tools/offline_regression.py
+
+# 零依赖自测（不需要 ROS）
+python3 03_slam/tools/offline_regression.py --selftest
+```
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--duration` | 90 | 运行时长（秒）；60cm/s 跑完一圈约 52s |
+| `--speed` | 60.0 | 巡航线速度 cm/s |
+| `--rate` | 10.0 | 发布频率 Hz |
+| `--fov` | 66.0 | **必须与 `cell_mapper` 的 `fov_deg` 一致** |
+| `--width/--height` | 1280/960 | 图像尺寸（需与 fov 匹配） |
+| `--alt` | 120.0 | 高度 cm |
+| `--spawn` | 关 | 自动 `ros2 run ... cell_mapper_node` |
+
+输出示例：
+
+```
+服务帧数 517 | 期望 63 格 | 实际 63 格
+  A1B1: {'peacock': 1}
+  ...
+[PASS] 归格完全正确
+```
+
+退出码 0 = PASS，1 = 有缺失/多余格。
+
+> **离线已验证**：用真实 `CellMapper` 跑同一条 zigzag，518 帧后得到 **63 条轨迹 / 63 格**，
+> 类别与数量全部正确；反投影往返误差 **0.0 cm**。ROS 路径上应该得到同样结果。
+
 ## 待办
 
 - [ ] 场地实测：黑线/网格线在不同光照下的可探测性
