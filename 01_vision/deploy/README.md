@@ -353,8 +353,22 @@ python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
 ```
 [ISP] 曝光控件在 /dev/v4l-subdev2
 [ISP] /dev/v4l-subdev2  exposure=1200 analogue_gain=60
-[ISP] 读回：exposure: 1200
+[ISP] 读回(仅供参考，3A 运行时常为默认值)：exposure: 203
+[ISP] 曝光生效后画面亮度 = 76.9（训练集基线 124，可用区间约 90~140）
 ```
+
+**判据是最后那行「画面亮度」，不是读回值。** `rkaiq_3A` 在跑时走自己的通道控制曝光，
+`--get-ctrl exposure` 读到的是驱动静态默认值（实测恒为 203），与真实曝光无关。
+
+实测对照（同一场景，只改 exposure）：
+
+| `--exposure` | 画面亮度 |
+|---|---|
+| 300 | 45.8 |
+| 1200 | 76.9 |
+| 2000 | **92.7** |
+
+**亮度随曝光单调变化**，才是曝光真正生效的证据。
 
 若看到 `找不到带 exposure 控件的 subdev`，说明这块板的 ISP 没暴露该控件，只能靠打光。
 
@@ -363,11 +377,27 @@ python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
 | 口径 | 实测 |
 |---|---|
 | 纯 NPU 推理（`--benchmark`，core 0） | **43.9 ms/帧** |
-| 端到端稳态（crop 0.5） | **58 ms ≈ 17.2 FPS**（40 帧去预热均值） |
+| 端到端稳态（crop 0.5） | **57.8 ms ≈ 17.3 FPS**（40 帧去预热均值） |
 | 端到端（不裁切） | ≈ 55 ms ≈ 18 FPS |
 
 > 早期的「22.8 FPS」= 1000/43.9（换算值，未实测）；「39 ms」是单帧瞬时快读。
 > **只用 JSONL 里 `ms` 的均值/中位**，不要用 HUD 单帧数。规划 300s 节奏用端到端稳态值。
+
+### 想再快：降采集分辨率（1920×1080）
+
+58 ms 里 NV12→BGR 处理 4K 帧约占 10~15 ms。降到 1920×1080 可省掉这部分：
+
+```bash
+python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
+    --core 0 --exposure 1200 --gain 60 --crop 0.5 --conf 0.20 --no-show \
+    --width 1920 --height 1080 --max-frames 40
+```
+
+板上 ISP 的 `--list-formats-ext` 显示支持 32×32 ~ 3840×2160 的 stepwise 缩放，**但缩放后
+视场角是否仍为 66° 需要实测确认**（缩放不改 FOV，裁剪才改；若驱动切的是 binning/crop 模式则会变）。
+
+模型输入尺寸不受影响：4K 下 `crop 0.5 → letterbox 0.333`，2K 下 `crop 0.5 → 0.667`，
+靶标在 640 输入里都约 185 px，落在训练分布 90~200 内。
 
 ### crop 与 fov 的耦合（务必成对改）
 

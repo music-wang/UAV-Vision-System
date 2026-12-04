@@ -149,12 +149,15 @@ def apply_isp(exposure: int, gain: int, subdev: str = "", verbose: bool = True) 
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
             if r.returncode == 0:
                 print(f"[ISP] {dev}  {' '.join(ctrl)}")
-                if verbose:                       # 读回确认，避免"设了但没生效"
+                if verbose:
+                    # 注意：rkaiq_3A 在跑时，--get-ctrl 读到的是**驱动静态默认值**（常为 203），
+                    # 不是实际生效的曝光值。这里仅作参考，真正的判据是开流后的"画面亮度"。
                     try:
                         back = subprocess.run(
                             ["v4l2-ctl", "-d", dev, "--get-ctrl", ctrl[0].split("=")[0]],
                             capture_output=True, text=True, timeout=5)
-                        print(f"[ISP] 读回：{back.stdout.strip() or back.stderr.strip()}")
+                        val = back.stdout.strip() or back.stderr.strip()
+                        print(f"[ISP] 读回(仅供参考，3A 运行时常为默认值)：{val}")
                     except Exception:             # noqa: BLE001
                         pass
                 return
@@ -247,6 +250,18 @@ def center_crop(img: np.ndarray, ratio: float):
     return img[y0:y0 + ch, x0:x0 + cw], (x0, y0)
 
 
+def frame_luma(frame) -> float:
+    """一帧的平均亮度（灰度均值）。用来确认曝光/增益真的生效。
+
+    为什么不用 4l2-ctl --get-ctrl exposure：rkaiq_3A 在跑时它读到的是驱动静态
+    默认值（常为 203），与实际曝光无关。**亮度随曝光单调变化才是真证据**。
+
+    参考：训练集亮度基线 124（中位），板端可用区间约 90~140。
+    """
+    g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return float(g.mean())
+
+
 def effective_fov(fov_deg: float, crop: float) -> float:
     """中心裁剪后的等效水平视场角。"""
     if crop >= 0.999:
@@ -314,6 +329,15 @@ def main() -> None:
     pending = getattr(cap, "_first_frame", None)     # v4l2-ctl 开流时预读了一帧，别丢
     if pending is not None:
         cap._first_frame = None
+
+    # 曝光是否真的生效：只看画面亮度，不看 --get-ctrl 读回值
+    if pending is not None and (args.source in ("mipi", "usb") or args.exposure > 0):
+        luma = frame_luma(pending)
+        print(f"[ISP] 曝光生效后画面亮度 = {luma:.1f}（训练集基线 124，可用区间约 90~140）")
+        if luma < 60:
+            print("[ISP] 偏暗：目标对比度可能不足，适量加大 --exposure")
+        elif luma > 170:
+            print("[ISP] 偏亮：白纸可能过曝（过曝 >2% 就丢轮廓），适量减小 --exposure")
     writer = None
     jsonl_f = None
     if args.save_video:
