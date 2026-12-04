@@ -325,7 +325,8 @@ python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
 | `--dev` | `/dev/video11` | MIPI 设备节点 |
 | `--width` / `--height` | **3840 / 2160** | IMX415 原生；请求更小尺寸需 ISP 缩放，可能失败 |
 | `--core` | **0** | 小模型单核比三核快（三核切分有开销） |
-| `--exposure` / `--gain` | **1200 / 60** | 实测亮度 92.7、过曝 1.81% |
+| `--exposure` / `--gain` | **1200 / 60** | 实测亮度 92.7、过曝 1.81%；控件在 **subdev** 上，见下 |
+| `--subdev` | 空（自动找） | 曝光控件所在的 `v4l-subdev`，RK3588 上通常是 `/dev/v4l-subdev2` |
 | `--crop` | `1.0`（默认）/ `0.5` | 居中裁剪；**会改变等效 FOV**，见下 |
 | `--jsonl` / `--json` | — | 等价别名；每帧一行，坐标已换算回整帧 |
 | `--snapshot-every` | `30` | 每 N 帧存一张带框图到 `snapshots/` |
@@ -336,15 +337,37 @@ python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
 > NV12、自己转 BGR —— 脚本里 `MipiCapture` 就是这个，**这是板上唯一可靠的路**。
 > 需要 `v4l-utils`（`apt install v4l-utils`）。
 
+### 曝光必须设在 subdev 上（踩过的坑）
+
+`exposure` / `analogue_gain` 挂在 **ISP 的 `/dev/v4l-subdev*`** 上，**不在 `/dev/videoX`**。
+对着 video 节点设曝光会静默失败，摄像头继续跑 3A 自动曝光——终端没报错，你以为设了。
+
+另外 imx415 的增益控件名是 **`analogue_gain`**，不是 `gain`。脚本现在的做法：
+
+1. `--subdev` 没给就扫 `/dev/v4l-subdev*`，找带 `exposure` 控件的那个
+2. 先试 `analogue_gain`，失败回退 `gain`
+3. 设完用 `--get-ctrl` **读回确认**，打印实际值
+
+成功时应该看到：
+
+```
+[ISP] 曝光控件在 /dev/v4l-subdev2
+[ISP] /dev/v4l-subdev2  exposure=1200 analogue_gain=60
+[ISP] 读回：exposure: 1200
+```
+
+若看到 `找不到带 exposure 控件的 subdev`，说明这块板的 ISP 没暴露该控件，只能靠打光。
+
 ### 两个口径别混（性能）
 
 | 口径 | 实测 |
 |---|---|
 | 纯 NPU 推理（`--benchmark`，core 0） | **43.9 ms/帧** |
-| 端到端实时（含抓帧/转换/后处理/绘制） | 约 **39 ms ≈ 25.6 FPS** |
+| 端到端稳态（crop 0.5） | **58 ms ≈ 17.2 FPS**（40 帧去预热均值） |
+| 端到端（不裁切） | ≈ 55 ms ≈ 18 FPS |
 
-> 早期写的「22.8 FPS」= 1000/43.9，是纯推理换算值，**不是端到端实测**。
-> 规划 300s 巡查节奏时用端到端那个数。
+> 早期的「22.8 FPS」= 1000/43.9（换算值，未实测）；「39 ms」是单帧瞬时快读。
+> **只用 JSONL 里 `ms` 的均值/中位**，不要用 HUD 单帧数。规划 300s 节奏用端到端稳态值。
 
 ### crop 与 fov 的耦合（务必成对改）
 

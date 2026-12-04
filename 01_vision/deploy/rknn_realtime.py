@@ -30,6 +30,7 @@ STATUS：参数与流程依据 2026-12-04 板上实测（tiger 0.84 / wolf 0.81�
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import math
 import os
@@ -102,37 +103,74 @@ class MipiCapture:
                 pass
 
 
-def apply_isp(dev: str, exposure: int, gain: int, verbose: bool = True) -> None:
-    """用 v4l2-ctl 设置曝光/增益（RK3588 ISP 上通常叫 exposure / analogue_gain 或 gain）。
+def _find_exposure_subdev(verbose: bool = True):
+    """找出哪个 v4l-subdev 上有 exposure 控件（RK3588 上通常是 /dev/v4l-subdev2）。
 
-    设置失败不致命：打印可用控件名，让现场能自己改。曝光是"亮度落在训练分布"的关键，
-    但不能因为控件名对不上就让整个脚本退出。
+    为什么必须找 subdev：曝光/增益控件挂在 ISP 的 subdev 节点上，
+    **不在 /dev/videoX 上**。对着 video 节点设 exposure 只会静默失败，
+    摄像头继续跑 3A 自动曝光 —— 看起来"设了"，其实没生效。
+    """
+    for d in sorted(glob.glob("/dev/v4l-subdev*")):
+        try:
+            r = subprocess.run(["v4l2-ctl", "-d", d, "--list-ctrls"],
+                               capture_output=True, text=True, timeout=5)
+            if "exposure" in r.stdout.lower():
+                if verbose:
+                    print(f"[ISP] 曝光控件在 {d}")
+                return d
+        except Exception:                        # noqa: BLE001
+            continue
+    return None
+
+
+def apply_isp(exposure: int, gain: int, subdev: str = "", verbose: bool = True) -> None:
+    """设置曝光/增益。
+
+    - 控件在 **subdev**（`/dev/v4l-subdev*`）上，不在 `/dev/video*` 上
+    - imx415 的增益名是 **`analogue_gain`**，不是 `gain`；失败自动回退试 `gain`
+    - 设置成功后再用 `--get-ctrl` 读回，确认真的生效（而不是"以为设了"）
+    - 失败不致命：打印可用控件，现场可手改
     """
     if exposure <= 0 and gain <= 0:
         return
-    ctrl = []
-    if exposure > 0:
-        ctrl.append(f"exposure={exposure}")
-    if gain > 0:
-        ctrl.append(f"gain={gain}")
-    cmd = ["v4l2-ctl", "-d", dev, "-c", ",".join(ctrl)]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-        if r.returncode != 0:
-            raise RuntimeError(r.stderr.strip()[:120])
-        if verbose:
-            print(f"[ISP] {' '.join(cmd)}")
-    except Exception as exc:                     # noqa: BLE001
-        print(f"[ISP] 设置失败（{exc}）")
-        print("[ISP] 查可用控件：v4l2-ctl -d %s --list-ctrls | grep -Ei 'exposure|gain'" % dev)
+    dev = subdev or _find_exposure_subdev(verbose)
+    if not dev:
+        print("[ISP] 找不到带 exposure 控件的 subdev，跳过（摄像头将用 3A 自动曝光）")
+        return
+
+    for gain_name in ("analogue_gain", "gain"):
+        ctrl = []
+        if exposure > 0:
+            ctrl.append(f"exposure={exposure}")
+        if gain > 0:
+            ctrl.append(f"{gain_name}={gain}")
+        cmd = ["v4l2-ctl", "-d", dev, "-c", ",".join(ctrl)]
         try:
-            r = subprocess.run(["v4l2-ctl", "-d", dev, "--list-ctrls"],
-                               capture_output=True, text=True, timeout=5)
-            for ln in r.stdout.splitlines():
-                if any(k in ln.lower() for k in ("exposure", "gain")):
-                    print("      ", ln.strip())
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+            if r.returncode == 0:
+                print(f"[ISP] {dev}  {' '.join(ctrl)}")
+                if verbose:                       # 读回确认，避免"设了但没生效"
+                    try:
+                        back = subprocess.run(
+                            ["v4l2-ctl", "-d", dev, "--get-ctrl", ctrl[0].split("=")[0]],
+                            capture_output=True, text=True, timeout=5)
+                        print(f"[ISP] 读回：{back.stdout.strip() or back.stderr.strip()}")
+                    except Exception:             # noqa: BLE001
+                        pass
+                return
         except Exception:                        # noqa: BLE001
-            pass
+            continue
+
+    print("[ISP] 设置失败（exposure / analogue_gain 都不被接受）")
+    print(f"[ISP] 查可用控件：v4l2-ctl -d {dev} --list-ctrls | grep -Ei 'exposure|gain'")
+    try:
+        r = subprocess.run(["v4l2-ctl", "-d", dev, "--list-ctrls"],
+                           capture_output=True, text=True, timeout=5)
+        for ln in r.stdout.splitlines():
+            if any(k in ln.lower() for k in ("exposure", "gain")):
+                print("      ", ln.strip())
+    except Exception:                            # noqa: BLE001
+        pass
 
 
 def open_capture(args):
@@ -194,7 +232,7 @@ def open_capture(args):
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         except Exception:                        # noqa: BLE001
             pass
-        apply_isp(f"/dev/video{src}", args.exposure, args.gain)
+        apply_isp(args.exposure, args.gain, subdev=args.subdev)
     print(f"[CAM] 打开 {src}")
     return cap
 
@@ -228,6 +266,8 @@ def main() -> None:
     ap.add_argument("--core", default="0", help="NPU 核心 0/1/2/012（小模型单核更快）")
     ap.add_argument("--exposure", type=int, default=0, help="曝光（0=不动）；实测 1200")
     ap.add_argument("--gain", type=int, default=0, help="增益（0=不动）；实测 60")
+    ap.add_argument("--subdev", default="",
+                    help="曝光控件所在的 v4l-subdev；留空则自动查找（通常 /dev/v4l-subdev2）")
     ap.add_argument("--crop", type=float, default=1.0, help="中心裁剪比例；0.5=边长减半")
     ap.add_argument("--fov", type=float, default=66.0, help="不裁剪时的水平视场角，用于换算提示")
     ap.add_argument("--conf", type=float, default=0.25)
@@ -268,7 +308,7 @@ def main() -> None:
               f"{2 * 1.2 * math.tan(math.radians(args.fov / 2)) / gw:.2f} 倍，格子必错位")
 
     if args.source == "mipi":
-        apply_isp(args.dev, args.exposure, args.gain)
+        apply_isp(args.exposure, args.gain, subdev=args.subdev)
 
     cap = open_capture(args)
     pending = getattr(cap, "_first_frame", None)     # v4l2-ctl 开流时预读了一帧，别丢
