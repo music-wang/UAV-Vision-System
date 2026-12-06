@@ -91,6 +91,7 @@ datasets/yolo/
 | `--animals` | 8 | 场地上一共贴几只动物（60 格里 5~10 只比较接近实测） |
 | `--anchor` | 0.5 | 按目标居中采样的比例，太低会导致负样本压倒性多 |
 | `--blackline-pos` | outside | 1.8cm 黑线画在 25cm 留白里（外侧）还是压在格线内侧 |
+| nalyze_flight_log.py | 把板端 light.jsonl 转成识别结论：有检出帧占比、每类统计、连续段与漏检间隙；可选从 mp4 生成拼图 |
 
 ## 约定
 
