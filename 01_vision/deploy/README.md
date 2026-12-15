@@ -331,6 +331,10 @@ python3 rknn_realtime.py --model best_int8_split.rknn --source mipi \
 | `--jsonl` / `--json` | — | 等价别名；每帧一行，坐标已换算回整帧 |
 | `--snapshot-every` | `30` | 每 N 帧存一张带框图到 `snapshots/` |
 | `--save-video` | — | mp4 录制（尺寸按裁剪后） |
+| `--save-det` | 空（关） | 存带框图到该目录：**只存有目标且 conf > 阈值的帧** |
+| `--save-det-conf` | `0.5` | 触发存图的最低置信度 |
+| `--save-det-interval` | `1.0` | 两次存图最短间隔秒（默认最多 1 张/秒） |
+| `--save-det-max` | `300` | 最多存多少张；0=不限 |
 
 > **板上 OpenCV 4.9.0 没有编译 GStreamer**（`CAP_GSTREAMER` 不可用），而 V4L2 后端读
 > NV12 会退化成 640×480 且出不了图。所以 MIPI 走 `v4l2-ctl --stream-to=-` 子进程拿裸

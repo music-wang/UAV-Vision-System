@@ -50,6 +50,10 @@ ros2 launch uav_vision_control vision_detector.launch.py \
 | `publish_rate` | `10.0` | 定时器频率 Hz |
 | `frame_id` | `camera` | Header 坐标系 |
 | `num_threads` | `4` | onnxruntime 线程数（rknn 后端忽略） |
+| `save_det_dir` | 空 | 存带框图目录；**只在有目标且置信度 > 阈值时存**，限频 |
+| `save_det_conf` | `0.5` | 触发存图的最低置信度 |
+| `save_det_interval` | `1.0` | 两次存图最短间隔秒 |
+| `save_det_max` | `300` | 最多存多少张（0=不限） |
 
 ## 两种后端：PC 调试用 onnx，板上用 rknn
 
