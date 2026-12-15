@@ -292,6 +292,14 @@ def main() -> None:
     ap.add_argument("--jsonl", "--json", dest="jsonl", default="",
                     help="每帧检测结果写一行 JSON（--json 为别名，兼容板上旧脚本）")
     ap.add_argument("--snapshot-every", type=int, default=0, help="每 N 帧存一张带框图")
+    ap.add_argument("--save-det", default="",
+                    help="存『有目标』的带框图到该目录；只存置信度 > --save-det-conf 的帧")
+    ap.add_argument("--save-det-conf", type=float, default=0.5,
+                    help="触发存图的最低置信度（默认 0.5）")
+    ap.add_argument("--save-det-interval", type=float, default=1.0,
+                    help="两次存图最短间隔（秒，默认 1.0 = 最多 1 张/秒）")
+    ap.add_argument("--save-det-max", type=int, default=300,
+                    help="最多存多少张（0 = 不限）")
     ap.add_argument("--max-frames", type=int, default=0, help="跑 N 帧后退出（0=不限）")
     args = ap.parse_args()
 
@@ -329,6 +337,15 @@ def main() -> None:
     pending = getattr(cap, "_first_frame", None)     # v4l2-ctl 开流时预读了一帧，别丢
     if pending is not None:
         cap._first_frame = None
+
+    # 目标帧保存：只在有 conf > 阈值的检测时存，限频
+    save_det_dir = (Path(args.save_det) if args.save_det else None)
+    if save_det_dir is not None:
+        save_det_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[DET] 存带框图 → {save_det_dir}  "
+              f"(conf>{args.save_det_conf}, 间隔 {args.save_det_interval}s, 最多 {args.save_det_max} 张)")
+    det_saved = 0
+    det_last_t = 0.0
 
     # 曝光是否真的生效：只看画面亮度，不看 --get-ctrl 读回值
     if pending is not None and (args.source in ("mipi", "usb") or args.exposure > 0):
@@ -406,6 +423,22 @@ def main() -> None:
                 cv2.imwrite(p, vis)
                 print(f"[SNAP] {p}  objs={len(dets)}")
 
+            # 只在「有目标且置信度 > 阈值」时存，且限频
+            if save_det_dir is not None and dets:
+                strong = [d for d in dets if d[4] > args.save_det_conf]
+                now = time.time()
+                if strong and (now - det_last_t) >= args.save_det_interval:
+                    if args.save_det_max > 0 and det_saved >= args.save_det_max:
+                        pass                                   # 到上限，静默跳过
+                    else:
+                        name = time.strftime("det_%Y%m%d_%H%M%S", time.localtime(now))
+                        path = save_det_dir / f"{name}_{det_saved:04d}.jpg"
+                        cv2.imwrite(str(path), vis, [cv2.IMWRITE_JPEG_QUALITY, 88])
+                        det_saved += 1
+                        det_last_t = now
+                        print(f"[DET] {path.name}  {len(strong)} 个目标  "
+                              f"最高 conf={max(d[4] for d in strong):.2f}")
+
             if not args.no_show:
                 cv2.imshow("rknn_realtime", vis)
                 if (cv2.waitKey(1) & 0xFF) == ord("q"):
@@ -424,6 +457,8 @@ def main() -> None:
         cv2.destroyAllWindows()
         rknn.release()
         print(f"\n[统计] {n} 帧，平均 {fps:.1f} FPS")
+        if save_det_dir is not None:
+            print(f"[DET] 共保存 {det_saved} 张目标帧 → {save_det_dir}")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 import cv2
 import rclpy
@@ -50,6 +51,10 @@ class VisionDetector(Node):
         self.declare_parameter("publish_rate", 10.0)
         self.declare_parameter("frame_id", "camera")
         self.declare_parameter("num_threads", 4)
+        self.declare_parameter("save_det_dir", "")
+        self.declare_parameter("save_det_conf", 0.5)
+        self.declare_parameter("save_det_interval", 1.0)
+        self.declare_parameter("save_det_max", 300)
 
         model_path = self.get_parameter("model_path").value
         if not model_path or not os.path.isfile(model_path):
@@ -77,6 +82,17 @@ class VisionDetector(Node):
         self._open_source(str(self.get_parameter("video_source").value))
 
         self.pub = self.create_publisher(DetectionArray, "/vision/detection", 10)
+        self.save_det_dir = str(self.get_parameter("save_det_dir").value)
+        self.save_det_conf = float(self.get_parameter("save_det_conf").value)
+        self.save_det_interval = float(self.get_parameter("save_det_interval").value)
+        self.save_det_max = int(self.get_parameter("save_det_max").value)
+        self._det_saved = 0
+        self._det_last_t = 0.0
+        if self.save_det_dir:
+            os.makedirs(self.save_det_dir, exist_ok=True)
+            self.get_logger().info(
+                f"存带框图 → {self.save_det_dir} (conf>{self.save_det_conf}, "
+                f"间隔 {self.save_det_interval}s, 最多 {self.save_det_max} 张)")
         rate = max(float(self.get_parameter("publish_rate").value), 0.1)
         self.timer = self.create_timer(1.0 / rate, self.timer_cb)
 
@@ -163,6 +179,31 @@ class VisionDetector(Node):
             det.cy = (y1 + y2) / 2.0
             msg.detections.append(det)
         self.pub.publish(msg)
+
+        # 只在有目标且置信度 > 阈值时存带框图，限频
+        if self.save_det_dir and dets:
+            strong = [d for d in dets if d[4] > self.save_det_conf]
+            now = time.time()
+            if strong and (now - self._det_last_t) >= self.save_det_interval:
+                if not (self.save_det_max > 0 and self._det_saved >= self.save_det_max):
+                    vis = frame.copy()
+                    for x1, y1, x2, y2, score, cls_id in strong:
+                        cv2.rectangle(vis, (int(x1), int(y1)), (int(x2), int(y2)),
+                                      (0, 200, 0), 2)
+                        label = (self.classes[cls_id]
+                                 if cls_id < len(self.classes) else str(cls_id))
+                        cv2.putText(vis, f"{label} {score:.2f}",
+                                    (int(x1), max(int(y1) - 6, 14)),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 200, 0), 2)
+                    name = time.strftime("det_%Y%m%d_%H%M%S", time.localtime(now))
+                    path = os.path.join(self.save_det_dir,
+                                        f"{name}_{self._det_saved:04d}.jpg")
+                    cv2.imwrite(path, vis, [cv2.IMWRITE_JPEG_QUALITY, 88])
+                    self._det_saved += 1
+                    self._det_last_t = now
+                    self.get_logger().info(
+                        f"存图 {os.path.basename(path)}  "
+                        f"({len(strong)} 个目标, 最高 conf={max(d[4] for d in strong):.2f})")
 
         self._frames += 1
         now = self.get_clock().now()
