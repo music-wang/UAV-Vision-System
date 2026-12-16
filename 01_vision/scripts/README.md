@@ -91,7 +91,14 @@ datasets/yolo/
 | `--animals` | 8 | 场地上一共贴几只动物（60 格里 5~10 只比较接近实测） |
 | `--anchor` | 0.5 | 按目标居中采样的比例，太低会导致负样本压倒性多 |
 | `--blackline-pos` | outside | 1.8cm 黑线画在 25cm 留白里（外侧）还是压在格线内侧 |
-| nalyze_flight_log.py | 把板端 light.jsonl 转成识别结论：有检出帧占比、每类统计、连续段与漏检间隙；可选从 mp4 生成拼图 |
+
+## 其他脚本
+
+| 脚本 | 用途 |
+|---|---|
+| `analyze_flight_log.py` | 把板端 `flight.jsonl` 转成识别结论：有检出帧占比、每类统计、连续段与漏检间隙；可选从 mp4 生成拼图 |
+| `dataset_stats.py` | 数据集统计：每类图片数/框数、640 输入下框尺寸分布、背景粗分类（v4 采数用） |
+| `make_print_docx.py` | 生成真实尺寸靶标 Word 打印文件（15cm + A3 象 30cm），含 10cm 标尺 |
 
 ## 约定
 

@@ -69,8 +69,7 @@ def load_target(species: str, tpl: str, size_cm: float, tmp: Path) -> Path:
     pad = px(PAD_CM)
     canvas = Image.new("RGB", (img.width + 2 * pad, img.height + 2 * pad), (255, 255, 255))
     canvas.paste(img, (pad, pad), img)
-    d = ImageDraw.Draw(canvas)
-    d.rectangle([2, 2, canvas.width - 3, canvas.height - 3], outline=(150, 150, 150), width=3)
+    # 不画外框：赛题要求沿动物外廓线剪掉白边，画框容易被误当成剪裁线
 
     out = tmp / f"{tpl.replace(chr(46)+"png", "")}_{int(size_cm)}cm.jpg"
     canvas.save(out, quality=92)
@@ -186,7 +185,7 @@ def build(out_path: Path) -> None:
         for line in [
             "① 打印时选择「实际大小 / 100%」，关闭「适应页面 / 缩放」——缩放了尺寸就不对。",
             "② 打完先用直尺量下面这条标尺：应为 10.0 cm。偏差 > 2mm 说明被缩放，请重打。",
-            "③ 沿灰色框线剪下即可（白边不用留）。普通哑光纸效果最好；相纸反光会影响识别。",
+            "③ 沿动物最外侧轮廓剪下，白色底纸全部剪掉（这是赛题说明 1(4) 的要求）。普通哑光纸效果最好；相纸反光会影响识别。",
             "④ 赛题尺寸：虎 / 狼 / 猴 / 孔雀 约 15cm；大象 30cm（第 2~6 页是 15cm 版，含大象的缩小测试版；最后一页是 A3 纸的大象 30cm）。",
             "⑤ 本文件只用于训练/测试用靶标。比赛靶标以赛区统一印制为准。",
         ]:
