@@ -24,6 +24,7 @@
 | `predict_demo.jpg` / `predict_demo2.jpg` | 训练后的预测可视化（YOLO11n，10 轮，CPU） |
 | `mission_scene.jpg` | `sim_mission.py` 的任务场地：禁飞区 A8B2~A8B4 + 8 只动物 + 牛耕式航线
 | `board_first_light_20261204.jpg` | **板端首次跑通证据**：鲁班猫 4 + `best_int8_split.rknn` 实测，tiger 0.84 / wolf 0.81（彩色印刷卡，反光桌面）。原始帧为 1600×900 显示图；记录见 `docs/2026-12-04-板端首通.md` |
+| `print_sheet/real_size_targets.docx` | **真实尺寸打印 Word**（由 `scripts/make_print_docx.py` 生成）：15cm 靶标（虎/狼/猴/孔雀/象缩小版）+ A3 大象 30cm；含 10cm 标尺，打印须选「实际大小 / 100%」 |
 
 重新生成：
 
