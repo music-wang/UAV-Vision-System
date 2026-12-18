@@ -1,7 +1,7 @@
 # UAV-Vision-System
 
 [![最新版本](https://img.shields.io/github/v/release/music-wang/UAV-Vision-System?label=%E6%9C%80%E6%96%B0%E6%A8%A1%E5%9E%8B&color=2ea44f)](https://github.com/music-wang/UAV-Vision-System/releases/latest)
-[![mAP50-95](https://img.shields.io/badge/mAP50--95-0.730-blue)](https://github.com/music-wang/UAV-Vision-System/releases/tag/v3.0)
+[![mAP50-95](https://img.shields.io/badge/mAP50--95-0.807-blue)](https://github.com/music-wang/UAV-Vision-System/releases/tag/v5.0)
 
 2025 年全国大学生电子设计竞赛（TI 杯）**H 题：野生动物巡查系统**（本科组）的工程仓库。
 
@@ -9,16 +9,19 @@
 > （象 / 虎 / 狼 / 猴 / 孔雀），统计"哪一格、什么动物、几只"并实时回传地面站；
 > 巡查中激光笔垂直向下打点（轨迹即航线），结束后以 45°±5° 俯角降回红色起飞区。
 
-## 当前状态：v3.0（真实数据版）
+## 当前状态：v5.0（真实数据 + 板载相机增广）
 
 | 项目 | 值 |
 |---|---|
 | 模型 | yolo11n，5 类，输入 640 |
-| 数据 | **实拍 249 张 + 7 张纯背景负样本**（199 train / 50 val） |
-| 指标 | mAP50 **0.995** / mAP50-95 **0.730** / P 0.993 / R 0.991 |
-| 下载 | [v3.0 Release](https://github.com/music-wang/UAV-Vision-System/releases/tag/v3.0)（`best.onnx` + `best.pt` + 指标图） |
+| 数据 | **690 张**：旧实拍 526 + 板载 720p 164（552 train / 138 val），含 96 张负样本 |
+| 指标 | mAP50 **0.9877** / mAP50-95 **0.8073** / P 0.9872 / R 0.9818 |
+| 下载 | [v5.0 Release](https://github.com/music-wang/UAV-Vision-System/releases/tag/v5.0)（`best.pt` + `best.onnx` + `best_int8_split_v5.rknn` + 指标图） |
 
-**版本演进**（v1.0 跑通 → v2.0 指标虚高 → v3.0 数据可信）：见 [CHANGELOG.md](CHANGELOG.md)。
+> 已通过板端手持测试：五类最高置信度 0.875~0.912，17~19 FPS，AE 正常；**真实飞行测试待做**。
+> 已知白底杂物和单帧 wolf 误检，建议板端 `--conf 0.55~0.65`；详见 [v5 记录](docs/2026-12-18-v5训练与板端测试.md)。
+
+**版本演进**（v1.0 跑通 → v2.0 指标虚高 → v3.0 数据可信 → v4.0 暴露 monkey/wolf 混淆并留档 → v5.0 从零重训）：见 [CHANGELOG.md](CHANGELOG.md)。
 
 > **跑脚本前看这里**：这台机器上 python 默认指向没装 ultralytics 的 3.13，
 > 训练环境是 conda yolo（Python 3.11 + torch cu128）。用仓库根目录的 `run.ps1`
@@ -35,7 +38,7 @@
 |---|---|---|
 | ① 整理实拍 | `python 01_vision/scripts/prepare_real.py --src D:\photos` | 8:2 划分，无标注图自动转负样本 |
 | ② 训练前体检 | `python 01_vision/scripts/check_dataset.py` | **某类 0 实例直接失败**（踩过这个坑） |
-| ③ 训练 | `python 01_vision/scripts/train.py --device 0 --epochs 150` | 300 张约 150 轮 |
+| ③ 训练 | `python 01_vision/scripts/train.py --device 0 --epochs 200` | 当前 552/138 划分，从 `yolo11n.pt` 起训 |
 | ④ 看效果 | `python 01_vision/scripts/predict_demo.py --limit 12` | 出预测图 + 各类检出数 |
 | ⑤ 导出 | `python 01_vision/scripts/export.py --format onnx --imgsz 640` | RKNN 用这份 |
 | ⑥ 部署 | `01_vision/deploy/` | ONNX→RKNN、板端 rknnlite 推理 |
@@ -46,9 +49,10 @@
 
 | 文件 | 内容 |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | v1.0 → v2.0 → v3.0 版本演进与指标对比 |
+| [CHANGELOG.md](CHANGELOG.md) | v1.0 → v5.0 版本演进与指标对比 |
+| [docs/2026-12-18-v5训练与板端测试.md](docs/2026-12-18-v5训练与板端测试.md) | **v5.0**：690 张数据、从零重训 0.8073、板端手持测试与已知问题 |
 | [docs/2026-12-16-v3模型问题复盘与v4计划.md](docs/2026-12-16-v3模型问题复盘与v4计划.md) | **v3.0 问题复盘 + v4 数据计划**：数据核对、白边/背景/尺寸/大象原因、采数方案 |
-| [docs/2026-12-18-v4训练结果.md](docs/2026-12-18-v4训练结果.md) | **v4 训练结果**：mAP50-95 0.801、各类指标、2 张负样本误检、ONNX 导出验证 |
+| [docs/2026-12-18-v4训练结果.md](docs/2026-12-18-v4训练结果.md) | v4 训练结果（已废弃）：mAP50-95 0.801、负样本误检、ONNX 导出验证 |
 | [docs/2026-12-08-试飞记录.md](docs/2026-12-08-试飞记录.md) | 试飞：定高漂移→定点稳住，模式问题非故障；下次空中识别靶标的方案与像素计算 |
 | [docs/2026-12-04-板端首通.md](docs/2026-12-04-板端首通.md) | 板端 RK3588S + int8 首次跑通：参数、数值、四个必要条件、复盘 |
 | [docs/真实数据流程.md](docs/真实数据流程.md) | **主路线**：拍什么、怎么打标、300 张怎么训、怎么验 |
@@ -60,12 +64,12 @@
 | 目录 | 职责 | 状态 |
 |---|---|---|
 | `01_vision/` | 机载视觉：5 类动物检测、逐格归并计数、光斑落点估计 | 训练/导出/计数已跑通 |
-| `01_vision/deploy/` | RK3588 部署：ONNX→RKNN 转换、板端 rknnlite 推理 + 解码/NMS | 板端待实测 |
+| `01_vision/deploy/` | RK3588 部署：ONNX→RKNN 转换、板端 rknnlite 推理 + 解码/NMS | v5.0 板端手持验证通过，真实飞行待测 |
 | `02_control_ros2/` | ROS 2 飞行控制：定高 120cm、航点/航线执行、45° 降落、LED | 视觉检测 / 归格计数 / 串口桥 / PX4 飞控节点已写 |
 | `03_slam/` | 室内定位与建图：黑线视觉 / 雷达 / 标签等定位方案 | 骨架 |
 | `04_hardware/` | 机体、桨叶防护、激光笔与相机安装、供电与载荷 | 骨架 |
 | `05_ground_station/` | 地面站：MCU + ≥6 吋屏 + 按键，9×7 航线显示、禁飞区设置、收显/存档/回看 | 协议 v1 定稿 + 模拟器 |
-| `docs/` | 赛题、真实数据流程、方案、测试记录 | 已有 4 篇 |
+| `docs/` | 赛题、真实数据流程、方案、测试记录 | 赛题/数据流程/v3/v4/v5 测试记录 |
 
 ## 数据集约定
 

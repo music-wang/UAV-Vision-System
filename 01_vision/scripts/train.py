@@ -120,7 +120,7 @@ def main() -> None:
     print(f"\n[训练完成] best.pt -> {best}")
 
     m = model.val(data=str(data_yaml), split="val", imgsz=args.imgsz, device=args.device,
-                  verbose=False)
+                  workers=args.workers, verbose=False)
     box = m.box
     names = getattr(m, "names", {}) or {}
     per_class = {}
@@ -162,6 +162,7 @@ def main() -> None:
             exist_ok=True,
             max_det=50,
             line_width=2,
+            workers=args.workers,
         )
         print(f"[可视化] {demo_dir}")
 
