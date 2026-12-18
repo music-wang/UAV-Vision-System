@@ -22,7 +22,7 @@
 |激光雷达|**Livox MID-360S**（3D）|360°×(-7°~52°)、40m@10% 反射率、20 万点/秒、10Hz、内置 IMU、IP67、265g、6.5W；100BASE-TX 网口；室内 SLAM 主传感器（见 `03_slam/`）|**未到货**|
 |下视相机|MIPI（IMX415）|**已固定在云台上**；原生 3840×2160；已实测 int8 板端出框（tiger 0.84 / wolf 0.81）|已装|
 |云台|**2 轴（roll + pitch），无 yaw**|RC 数字舵机 PTK 7350MG-D：等效阶跃 **150~200 ms**、机构回差 **±1°**；承载下视相机并保持光轴垂直。**yaw 跟随机体 → `cell_mapper` 的 yaw 假设成立，无需改接口**（见下节 ①/⑤）|已装|
-|光流计|**微空 MTF-01**（PMW3901 + 8m 激光测距）|UART-TTL 3.3V **115200 8N1**、100 Hz、5V/100mA、8g；光流 FOV 42°、最近 8cm、需 >60 lux；测距 0.02~8m；厂商支持 PX4 协议。**价值是稳，不是准**（见下节 ③）|**已上机**（UART 接飞控；PX4 参数/光流质量待确认）|
+|光流计|**微空 MTF-01**（PMW3901 + 8m 激光测距）|UART-TTL 3.3V **115200 8N1**、100 Hz、5V/100mA、8g；光流 FOV 42°、最近 8cm、需 >60 lux；测距 0.02~8m；厂商支持 PX4 协议。**价值是稳，不是准**（见下节 ③）|**已接入并验证**（UART4=GPS2；`DISTANCE_SENSOR` + `OPTICAL_FLOW_RAD` 约 10Hz；EKF 参数已配；高度原点待排查）|
 |激光笔模组|待定|垂直安装，可微调俯仰/横滚，光斑 ≤1cm|待定|
 |LED|待定|降落指示闪烁|待定|
 |电池|待定|满足 300s + 余量，单次不换电；**云台 + 光流要一起算进功耗**|待定|
@@ -87,35 +87,35 @@ typedef enum { SERVO_PITCH = 0, SERVO_ROLL  = 1, SERVO_COUNT  } servo_id_t;     
 - **安装位置**：光流**必须刚性固定在机架**上，**不能装云台**。它要和 IMU 保持固定几何关系；
   装到云台上会随姿态变化，EKF 融合直接出错。
 
-### ④ MTF-01 在 PX4 **v1.17.0** 上的配置（厂商文档）
+### ④ MTF-01 在 PX4 **v1.17.0** 上的最终配置（本机已通气）
 
 来源：[MTF-01P 用户手册 · PX4 章节](https://micoair.com/en/docs/sensors/sensors/mtf-01p-sensors)
 
-模块协议默认 `AUTO` 会自动识别 PX4；若手动指定，选 **`Mavlink_px4`**。
+本机接线：飞控 **UART4 = GPS2**；模块 `Tx → 飞控 Rx`、`Rx → 飞控 Tx`、5V、GND 共地。
+**不要接鲁班猫**（PX4 要自己融合）。模块侧按厂商默认（AUTO）或选 `Mavlink_px4`。
 
-```
-MAV_1_CONFIG      = TELEM n        # 接到哪个串口
-（重启飞控，等新参数出现）
-MAV_1_MODE        = Normal
-SER_TELn_BAUD     = 115200 8N1
-EKF2_OF_CTRL      = Enabled        # 光流
-EKF2_RNG_CTRL     = Enabled        # 测距
-EKF2_HGT_REF      = Range sensor   # 高度参考用测距
-（重启飞控，`SENS_FLOW_ROT` 才会出现）
-SENS_FLOW_ROT     = No rotation    # 1.14+ 默认值，一般不用改
-```
+| 参数 | 本机最终值 |
+|---|---|
+| `MAV_1_CONFIG` | `GPS2` / `202` |
+| `MAV_1_MODE` | `Normal`（不要用 `Onboard`） |
+| `SER_GPS2_BAUD` | `115200 8N1` |
+| `MAV_PROTO_VER` | `Version 1`（v1.17.0 必须；不要用 Version 2） |
+| `EKF2_OF_CTRL` | `Enabled` |
+| `EKF2_RNG_CTRL` | `2` / Enabled |
+| `EKF2_HGT_REF` | `2` / Range Sensor |
+| `SENS_FLOW_ROT` | `0`（模块朝下且与飞控同向） |
+| `EKF2_OF_POS_X/Y/Z` | `0 / 0 / 0`（先按正下方；X/Y 按实际安装位置填） |
+| `EKF2_RNG_POS_Z` | `+0.1 m`（模块在飞控下方约 10cm；PX4 机体 Z 向下为正） |
 
-**v1.17.x 及以上还要加一条**（你的固件正好是 v1.17.0）：
+> 修改后**完全断电重启**生效。改参数时先重启一次以出现新参数。
 
-```
-MAV_PROTO_VER     = 1
-```
+**已验证**：QGC → Analyze Tools → MAVLink Inspector 中已确认收到
+`DISTANCE_SENSOR [0]` 和 `OPTICAL_FLOW_RAD [0]`（均约 **10 Hz**）；手在模块下方晃动时数据变化；
+地面静止测距约 **19 cm**，与离地距离相符。串口通信、驱动接收和原始数据链路已打通。
 
-> 改完重启飞控，用 **USB 直连** QGC 看 **MAVLink Inspector**：
-> 应出现 `DISTANCE_SENSOR` 与 `OPTICAL_FLOW_RAD` 两条消息。
-> 走数传时带宽有限，可能只看到距离、看不到光流，别据此判断"模块坏了"。
-
-接线：模块 `Tx → 飞控 Rx`、`Rx → 飞控 Tx`、5V、GND。**不要接鲁班猫**（PX4 要自己融合）。
+**仍待确认**：地面高度显示 -0.9 m（原始测距 19 cm），先确认 `EKF2_RNG_POS_Z=0.1` 并在 GPS 收敛后对比高度源；
+光流质量尚未在比赛地图弱纹理/重复网格上实测。详细排查见
+[docs/2026-12-18-MTF-01接入与配置.md](../docs/2026-12-18-MTF-01接入与配置.md)。
 
 ### ⑤ 残余倾斜：回差 ±1° 可忽略，舵机滞后才是要留意的
 
@@ -180,9 +180,10 @@ roll/pitch 增稳后，**稳态**下相机始终垂直向下，`px_to_map` 的"�
 
 **已装**：450 机架 + CUAV X7+ Pro（PX4 **v1.17.0**）+ CUAV NEO 4（室外 19 星已验证）
 + MIPI 相机（**已固定于云台**，int8 板端实测 tiger 0.84 / wolf 0.81）+ 云台 + 鲁班猫 4（机架左前支架）
-+ **MTF-01 光流计**（已上机，UART 接飞控；PX4 参数/光流质量实测待确认）。
++ **MTF-01 光流计**（已接入飞控：UART4=GPS2；`DISTANCE_SENSOR`/`OPTICAL_FLOW_RAD` 约 10Hz 已确认；EKF 参数已配；地面高度原点待排查）。
 
 **已试飞**（2026-12-08，docs/2026-12-08-试飞记录.md）：自稳稳、**定点能锁住**；定高松杆漂移属模式行为，非故障。
+**供电**：更换电流计后供电/Ready 已恢复，`Avionics Power low` 不再阻止解锁；云台独立 BEC、电调红线不接飞控、飞控仅由 PMU 供电的接线要求保持。
 **桨保**：2026-12-08 试飞时为未装，当前是否已补装待确认（赛题强制项；确认后统一本文件前后表述）。
 **未到货**：Livox MID-360S。
 **待定**：激光笔、LED、电池；载荷布局、重量、续航均无实测数据。
@@ -193,8 +194,9 @@ roll/pitch 增稳后，**稳态**下相机始终垂直向下，`px_to_map` 的"�
 * [ ] **确认云台 yaw 模式**（原地转机身 90°，看画面是否跟转）→ 决定 `/uav/pose.yaw_deg` 填机身还是云台
 * [ ] 云台限位（±5° 只减振）**或** 光斑上电标定流程，二选一
 * [x] 光流计选型：微空 MTF-01（PMW3901 + 8m 激光测距）
-* [x] MTF-01 上机安装：机架固定、UART 接飞控
-* [ ] MTF-01 PX4 参数与验证：`MAV_1_*` / `EKF2_OF_CTRL` / `EKF2_RNG_CTRL` / **`MAV_PROTO_VER=1`（v1.17 必须）** → USB 直连看 `OPTICAL_FLOW_RAD`
+* [x] MTF-01 上机安装：机架固定、UART4(GPS2)、5V/GND、TX/RX 交叉
+* [x] MTF-01 PX4 参数与验证：`MAV_1_CONFIG=GPS2`、`MAV_1_MODE=Normal`、`SER_GPS2_BAUD=115200`、**`MAV_PROTO_VER=1`**、`EKF2_OF_CTRL`/`EKF2_RNG_CTRL`/`EKF2_HGT_REF`；MAVLink Inspector 已见 `DISTANCE_SENSOR` + `OPTICAL_FLOW_RAD`（约 10Hz）
+* [ ] MTF-01 高度原点排查：地面显示 -0.9m vs 原始测距 19cm；先确认 `EKF2_RNG_POS_Z=0.1`、等 GPS 收敛后对比高度源
 * [ ] 实测光流质量：喷绘布弱纹理 + 50cm 重复网格易混叠；确认场地照度 **>60 lux**
 * [x] 云台类型确认：2 轴 roll+pitch（无 yaw），PTK 7350MG-D，阶跃 150~200 ms，回差 ±1°
 * [ ] 实测匀速段残余倾斜（看画面里 50cm 网格是否保持正方形/水平），确认 <2°
