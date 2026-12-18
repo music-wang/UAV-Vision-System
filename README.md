@@ -21,7 +21,7 @@
 > 已通过板端手持测试：五类最高置信度 0.875~0.912，17~19 FPS，AE 正常；**真实飞行测试待做**。
 > 已知白底杂物和单帧 wolf 误检，建议板端 `--conf 0.55~0.65`；详见 [v5 记录](docs/2026-12-18-v5训练与板端测试.md)。
 
-**版本演进**（v1.0 跑通 → v2.0 指标虚高 → v3.0 数据可信 → v4.0 暴露 monkey/wolf 混淆并留档 → v5.0 从零重训）：见 [CHANGELOG.md](CHANGELOG.md)。
+**版本演进**（v1.0 跑通 → v2.0 指标虚高 → v3.0 数据可信 → v4.0-rc1 暴露 monkey/wolf 混淆并留档 → v5.0 从零重训）：见 [CHANGELOG.md](CHANGELOG.md)。
 
 > **跑脚本前看这里**：这台机器上 python 默认指向没装 ultralytics 的 3.13，
 > 训练环境是 conda yolo（Python 3.11 + torch cu128）。用仓库根目录的 `run.ps1`

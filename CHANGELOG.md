@@ -10,7 +10,7 @@
 | [v1.0](#v10--2026-11-10) | 11-10 07:57 | 合成 800 张（单场景） | yolo11n · CPU · 3 轮 | 0.993 | 0.672 | `best.pt` |
 | [v2.0](#v20--2026-11-10) | 11-10 13:34 | 合成 800 张（单场景） | yolo11n · GPU · 60 轮 | 0.995 | 0.949* | `best.pt` |
 | [v3.0](#v30--2026-11-12) | 11-12 10:39 | **实拍 249 张 + 7 张负样本** | yolo11n · GPU · 200 轮（早停@140，最优@90） | 0.995 | **0.730** | `best.onnx` `best.pt` + 指标图 |
-| [v4.0](#v40--2026-12-18) | 12-18 | 实拍 526（430 标注 + 96 负样本；421/105） | yolo11n · GPU · 200 轮（早停@156，最优@106） | 0.9922 | 0.8006 | `best.onnx` `best.pt` + 指标图（**已废弃**） |
+| [v4.0-rc1](#v40-rc1--2026-12-18) | 12-18 | 实拍 526（430 标注 + 96 负样本；421/105） | yolo11n · GPU · 200 轮（早停@156，最优@106） | 0.9922 | 0.8006 | `best.onnx` `best.pt` + 指标图（**已废弃**） |
 | [v5.0](#v50--2026-12-18) | 12-18 | **690（552/138）：旧 526 + 板载 720p 164；96 负样本** | yolo11n · GPU · 200 轮（早停@109，最优@59） | 0.9877 | **0.8073** | `best.pt` `best.onnx` `best_2out.onnx` `best_int8_split_v5.rknn` `best_fp16_split_v5.rknn` + 指标图 |
 
 \* v2.0 的 0.949 **不可比、也不可信**，原因见下。
@@ -64,7 +64,7 @@ val 中的纯背景负样本零误检。
 
 ROI 上最值钱的一件事：**`check_dataset.py` 会拦住 v2.0 那种"某类 0 实例还 mAP 0.99"的事故**。
 
-## v4.0 — 2026-12-18（已废弃）
+## v4.0-rc1 — 2026-12-18（已废弃）
 
 **数据**换成按赛题要求剪边的实拍图：526 张（430 有标注 + 96 负样本；421 train / 105 val），
 覆盖地貌图、绿/蓝垫、木桌、红/黑布等背景；大象按 30cm、其余 15cm，补上大象 2 倍体型。
@@ -121,7 +121,7 @@ ROI 上最值钱的一件事：**`check_dataset.py` 会拦住 v2.0 那种"某类
 | 版本 | Release |
 |---|---|
 | v5.0（最新） | https://github.com/music-wang/UAV-Vision-System/releases/tag/v5.0 |
-| v4.0（已废弃，仅留档） | https://github.com/music-wang/UAV-Vision-System/releases/tag/v4.0 |
+| v4.0-rc1（已废弃，仅留档） | https://github.com/music-wang/UAV-Vision-System/releases/tag/v4.0-rc1 |
 | v3.0 | https://github.com/music-wang/UAV-Vision-System/releases/tag/v3.0 |
 | v2.0（合成数据，仅历史） | https://github.com/music-wang/UAV-Vision-System/releases/tag/v2.0 |
 | v1.0（基线） | https://github.com/music-wang/UAV-Vision-System/releases/tag/v1.0 |
