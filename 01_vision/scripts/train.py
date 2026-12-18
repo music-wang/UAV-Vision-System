@@ -82,6 +82,8 @@ def main() -> None:
     ap.add_argument("--name", default="2025h_synth")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--patience", type=int, default=20)
+    ap.add_argument("--lr0", type=float, default=0.01,
+                    help="初始学习率（Ultralytics 默认 0.01；微调常用 0.001）")
     ap.add_argument("--demo", type=int, default=12, help="验证集上出几张预测图，0 = 不出")
     ap.add_argument("--serial-scan", action="store_true",
                     help="受限环境专用：标签缓存扫描改串行（本机正常环境不要加）")
@@ -107,6 +109,7 @@ def main() -> None:
         exist_ok=True,
         seed=args.seed,
         patience=args.patience,
+        lr0=args.lr0,
         cos_lr=True,
         cache=args.cache,
         plots=True,
