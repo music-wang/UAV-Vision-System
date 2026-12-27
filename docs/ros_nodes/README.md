@@ -10,7 +10,7 @@
 
 | 节点 | 包 | 类型 | 一句话 | 详细文档 |
 |---|---|---|---|---|
-| `vision_detector` | `uav_vision_control` | 运行时 | 抓相机/视频/图片，YOLO11 推理，发布检测框 | [vision_detector.md](vision_detector.md) |
+| `vision_detector` | `uav_vision_control` | 运行时 | USB/MIPI/视频/图片输入，YOLO11 推理，发布检测框 | [vision_detector.md](vision_detector.md) |
 | `cell_mapper_node` | `uav_vision_control` | 运行时 | 检测框 + 位姿 → 9×7 格号，跨帧去重计数 | [cell_mapper_node.md](cell_mapper_node.md) |
 | `serial_bridge` | `uav_vision_control` | 运行时 | ROS 2 ↔ STM32 地面站串口桥；发 EV、收 CMD、回 ACK | [serial_bridge.md](serial_bridge.md) |
 | `flight_control` | `uav_flight_control` | 运行时 | PX4 uXRCE-DDS 接口：视觉伺服 + Offboard 安全起飞 | [flight_control.md](flight_control.md) |
@@ -68,7 +68,7 @@
 - 无任务/航线执行节点，`/gcs/command` 无订阅者；`TAKEOFF/LAND/ESTOP` 目前不会被执行；
 - 无 `/uav/pose` 对应的 TF（`map`→`base_link`）；
 - `/fmu/*` 话题尚未在实机验证；
-- ROS 视觉节点使用 `cv2.VideoCapture`，板端 MIPI 采集仍留在 [rknn_realtime.py](../../01_vision/deploy/rknn_realtime.py)，尚未接进 `vision_detector`；
+- MIPI/IMX415 采集已接入 `vision_detector`（`video_source:=mipi`），但尚未在鲁班猫上以 ROS 节点方式复测；独立脚本 `rknn_realtime.py` 仍保留；
 - `03_slam` 的真实 SLAM/GPS 定位方案尚未定稿。
 
 ## 六、未来节点

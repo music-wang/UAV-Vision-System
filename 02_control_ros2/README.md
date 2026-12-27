@@ -91,7 +91,7 @@
 | 包 | 内容 |
 |---|---|
 | `uav_vision_interfaces` | 自定义消息：`Detection` / `DetectionArray` / `CellCount` / `CellReport` / `UavPose` / `GcsCommand` |
-| `uav_vision_control` | `vision_detector`（onnx / rknn 双后端）、`cell_mapper_node`（逐格计数）、`serial_bridge`（地面站串口） |
+| `uav_vision_control` | `vision_detector`（onnx / rknn 双后端，USB/MIPI 输入）、`cell_mapper_node`（逐格计数）、`serial_bridge`（地面站串口） |
 | `uav_flight_control` | PX4 uXRCE-DDS：30Hz 心跳 + 速度 setpoint + 安全起飞序列（`px4_msgs` 用 `release/1.17`） |
 
 ## 待办

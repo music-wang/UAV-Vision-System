@@ -59,7 +59,7 @@
 ## 7. 不是节点但会一起补的基础件
 
 - **航线/进度/光斑等新消息**：当前 `uav_vision_interfaces` 只有 `Detection*`、`Cell*`、`UavPose`、`GcsCommand`；`GcsCommand` 只有命令+一个 `arg`，不能承载整条航线；
-- **MIPI/IMX415 采集接入 ROS**：现在板端 MIPI 采集在独立脚本 `01_vision/deploy/rknn_realtime.py`，ROS 的 `vision_detector` 还是 `cv2.VideoCapture`；
+- **MIPI/IMX415 采集接入 ROS**：代码已加入 `vision_detector`（`video_source:=mipi`），独立脚本 `01_vision/deploy/rknn_realtime.py` 仍保留；还差板端用 ROS 节点复测；
 - **`/fmu/*` 实机验证**：`px4_msgs` 版本对齐了，但 MicroXRCEAgent 与飞控话题还没实测；
 - **地面站航线下传/无线联调**：地面站 README 的“下一步联调”还包含亿佰特 E34-2G4D27D 无线透传、航线下传、CMD/ACK 闭环。
 

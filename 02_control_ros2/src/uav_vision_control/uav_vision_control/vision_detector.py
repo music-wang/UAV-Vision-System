@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""视觉检测节点：USB 摄像头 -> YOLO11(ONNX) -> /vision/detection。
+"""视觉检测节点：USB/MIPI 摄像头/视频/图片 -> YOLO11 -> /vision/detection。
 
 运行（PC 调试，onnxruntime）：
   ros2 run uav_vision_control vision_detector --ros-args \
@@ -15,7 +15,14 @@
   model_path     str   必需，.onnx 或 .rknn 路径（单输出/双输出都支持）
   rknn_core      str   rknn 后端的 NPU 核心：0/1/2/012，默认 012（三核）
   classes_path   str   可选，每行一个类别名；默认内置 5 类
-  video_source   str   摄像头序号 "0" / 视频文件 / 图片路径（图片用于离线调试）
+  video_source   str   摄像头序号 "0" / "usb" / "mipi" / 视频文件 / 图片路径
+  mipi_dev       str   MIPI 设备节点，默认 /dev/video11
+  mipi_width     int   MIPI 采集宽，默认 3840（IMX415 原生）
+  mipi_height    int   MIPI 采集高，默认 2160
+  crop           float 中心裁剪比例，默认 1.0；板端常用 0.5
+  exposure       int   MIPI 曝光；0 表示保留 3A 自动曝光
+  gain           int   MIPI 增益；0 表示保留 3A 自动曝光
+  subdev         str   曝光/增益所在 v4l-subdev；空则自动查找
   conf_threshold float 置信度阈值，默认 0.25
   iou_threshold  float NMS 阈值，默认 0.45
   publish_rate   float 定时器频率 Hz，默认 10.0
@@ -32,6 +39,7 @@ import rclpy
 from rclpy.node import Node
 from uav_vision_interfaces.msg import Detection, DetectionArray
 
+from .camera_source import MipiCapture, apply_isp, center_crop
 from .yolo_onnx import CLASSES, create_backend, decode
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
@@ -46,6 +54,13 @@ class VisionDetector(Node):
         self.declare_parameter("model_path", "")
         self.declare_parameter("classes_path", "")
         self.declare_parameter("video_source", "0")
+        self.declare_parameter("mipi_dev", "/dev/video11")
+        self.declare_parameter("mipi_width", 3840)
+        self.declare_parameter("mipi_height", 2160)
+        self.declare_parameter("crop", 1.0)
+        self.declare_parameter("exposure", 0)
+        self.declare_parameter("gain", 0)
+        self.declare_parameter("subdev", "")
         self.declare_parameter("conf_threshold", 0.25)
         self.declare_parameter("iou_threshold", 0.45)
         self.declare_parameter("publish_rate", 10.0)
@@ -67,6 +82,7 @@ class VisionDetector(Node):
         self.iou = float(self.get_parameter("iou_threshold").value)
         self.frame_id = self.get_parameter("frame_id").value
         self.classes = self._load_classes(self.get_parameter("classes_path").value)
+        self.crop = min(max(float(self.get_parameter("crop").value), 0.05), 1.0)
 
         backend = str(self.get_parameter("backend").value).lower()
         model_path = str(model_path)
@@ -95,6 +111,9 @@ class VisionDetector(Node):
                 f"间隔 {self.save_det_interval}s, 最多 {self.save_det_max} 张)")
         rate = max(float(self.get_parameter("publish_rate").value), 0.1)
         self.timer = self.create_timer(1.0 / rate, self.timer_cb)
+        if self.crop < 0.999:
+            self.get_logger().info(
+                f"中心裁剪 crop={self.crop:.2f}；下游 cell_mapper 的 fov_deg 需按等效视场角同步调整")
 
         self._frames = 0
         self._last_log = self.get_clock().now()
@@ -112,6 +131,42 @@ class VisionDetector(Node):
     def _open_source(self, src: str):
         self.capture = None
         self.static_image = None
+        self._pending_frame = None
+        src = str(src).strip()
+
+        # 板端 MIPI（IMX415）：v4l2-ctl 读 NV12，避免 OpenCV V4L2/GStreamer 的坑
+        if src.lower() == "mipi":
+            dev = str(self.get_parameter("mipi_dev").value)
+            width = int(self.get_parameter("mipi_width").value)
+            height = int(self.get_parameter("mipi_height").value)
+            try:
+                cap = MipiCapture(dev, width, height)
+            except FileNotFoundError as exc:
+                raise SystemExit(
+                    "找不到 v4l2-ctl；MIPI 采集依赖 v4l-utils，请先 apt install v4l-utils"
+                ) from exc
+            if not cap.isOpened():
+                cap.release()
+                raise SystemExit(
+                    f"打不开 MIPI {dev}（{width}x{height} NV12）：检查设备节点和 v4l2-ctl"
+                )
+            self.capture = cap
+            ok, first = self.capture.read()
+            if not ok or first is None:
+                self.capture.release()
+                raise SystemExit(f"MIPI {dev} 已打开但读不到帧；检查 v4l2-ctl 格式/驱动")
+            apply_isp(
+                int(self.get_parameter("exposure").value),
+                int(self.get_parameter("gain").value),
+                str(self.get_parameter("subdev").value),
+                logger=self.get_logger(),
+            )
+            self._pending_frame = first
+            self.get_logger().info(f"MIPI 模式：{dev} {width}x{height} NV12")
+            return
+
+        if src.lower() == "usb":
+            src = "0"
 
         if os.path.isfile(src) and src.lower().endswith(IMAGE_EXTS):
             img = cv2.imread(src)
@@ -150,11 +205,17 @@ class VisionDetector(Node):
     def timer_cb(self):
         if self.static_image is not None:
             frame = self.static_image.copy()
+        elif self._pending_frame is not None:
+            frame = self._pending_frame
+            self._pending_frame = None
         else:
             ok, frame = self.capture.read()
             if not ok:
                 self.get_logger().warning("读帧失败", throttle_duration_sec=2.0)
                 return
+
+        if self.crop < 0.999:
+            frame, _ = center_crop(frame, self.crop)
 
         try:
             outs, ratio, pad = self.model.infer(frame)

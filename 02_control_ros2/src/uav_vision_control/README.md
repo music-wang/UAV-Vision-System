@@ -1,6 +1,6 @@
 # uav_vision_control
 
-USB 摄像头 → YOLO11(ONNX) → `/vision/detection`。
+USB/MIPI 摄像头 → YOLO11(ONNX/RKNN) → `/vision/detection`。
 
 ## 依赖
 
@@ -36,6 +36,14 @@ ros2 launch uav_vision_control vision_detector.launch.py \
     model_path:=$HOME/uav/best.onnx video_source:=0
 ```
 
+板端 MIPI / 自带 ISP 参数：
+
+```bash
+ros2 run uav_vision_control vision_detector --ros-args \
+    -p backend:=rknn -p model_path:=$HOME/uav/best_int8_split_v5.rknn \
+    -p video_source:=mipi -p mipi_dev:=/dev/video11 -p crop:=0.5
+```
+
 ## 参数
 
 | 参数 | 默认 | 说明 |
@@ -44,7 +52,12 @@ ros2 launch uav_vision_control vision_detector.launch.py \
 | `model_path` | 必填 | onnx 后端传 `.onnx`，rknn 后端传 `.rknn`；单输出 `[1,4+nc,8400]` 或双输出 `boxes/scores` 均可 |
 | `rknn_core` | `012` | rknn 后端的 NPU 核心：`0`/`1`/`2`/`012` |
 | `classes_path` | 空 | 每行一个类别名；空则用内置 5 类 |
-| `video_source` | `0` | 摄像头序号 / 视频文件 / 图片路径 |
+| `video_source` | `0` | 摄像头序号 / `usb` / **`mipi`** / 视频文件 / 图片路径 |
+| `mipi_dev` | `/dev/video11` | MIPI 设备节点 |
+| `mipi_width` / `mipi_height` | 3840 / 2160 | MIPI 采集尺寸（IMX415 原生） |
+| `crop` | 1.0 | 中心裁剪比例；板端常用 0.5 |
+| `exposure` / `gain` | 0 / 0 | 0 表示保留 3A 自动曝光；非 0 则手动设置 |
+| `subdev` | 空 | 曝光/增益控件所在的 v4l-subdev；空则自动查找 |
 | `conf_threshold` | `0.25` | 置信度阈值 |
 | `iou_threshold` | `0.45` | NMS 阈值 |
 | `publish_rate` | `10.0` | 定时器频率 Hz |
@@ -78,6 +91,27 @@ ros2 run uav_vision_control vision_detector --ros-args \
 ```bash
 python3 -c "from rknnlite.api import RKNNLite; print('rknnlite ok')"   # 出厂镜像一般自带
 ```
+
+## 板端 MIPI 采集（IMX415）
+
+`video_source:=mipi` 时，节点走 `camera_source.MipiCapture`，和独立脚本 `01_vision/deploy/rknn_realtime.py` 的板端路径一致：
+
+- 用 `v4l2-ctl --stream-to=-` 读裸 NV12，再转 BGR；不依赖 OpenCV GStreamer；
+- 默认设备 `/dev/video11`，默认采集 3840×2160；
+- 需要 `v4l-utils`（提供 `v4l2-ctl`）；
+- `crop` 默认 1.0，板端通常用 0.5；裁剪后 `image_width/height` 也会变小。
+
+**注意 FOV**：中心裁剪会改变水平视场角。若全幅 FOV=66°、`crop=0.5`，等效水平 FOV 约为
+
+```text
+fov_eff = 2 * atan(crop * tan(66° / 2)) ≈ 36.0°
+```
+
+这时 `cell_mapper_node` 的 `fov_deg` 也要改成对应的等效值（用 `mission.launch.py` 时传 `fov_deg:=36.0`），否则归格会偏。
+
+`exposure`/`gain` 默认 0，保留摄像头 3A 自动曝光；只有需要固定曝光/增益时才填，控件实际在 `/dev/v4l-subdev*`，`subdev` 为空时节点会自动查找（通常是 `/dev/v4l-subdev2`）。
+
+> 当前状态：MIPI 采集代码已接入 ROS 节点，**还需要在鲁班猫上用 `vision_detector` 再跑一遍确认**；此前的板端结果来自独立脚本 `rknn_realtime.py`。
 
 ## 话题
 
