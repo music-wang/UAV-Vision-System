@@ -1,5 +1,7 @@
 # 02_control_ros2 — 飞行控制（ROS 2）
 
+> 每个节点的独立说明（用途、封装、订阅/发布关系）见 [docs/ros_nodes/](../docs/ros_nodes/README.md)。
+
 ## 职责
 
 1. **飞控桥接**：与 PX4 / ArduPilot 通信（MAVROS 或 uXRCE-DDS），收发姿态、位置、状态。

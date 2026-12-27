@@ -35,6 +35,8 @@
 - 骨架，**无真实定位代码**（`gps_pose_node` 未写，等 PX4↔ROS2 的 `/fmu/*` 诊断结果）。
 - 已有一个**假位姿工具** `tools/fake_pose_pub.py`，可在没有 GPS/雷达时驱动 `/uav/pose`。
 
+> 两个测试工具的独立节点说明：[fake_pose_pub.md](../docs/ros_nodes/fake_pose_pub.md)、[offline_regression.md](../docs/ros_nodes/offline_regression.md)。
+
 ## tools/fake_pose_pub.py —— 假位姿发布
 
 发布 `/uav/pose`（`uav_vision_interfaces/UavPose`），轨迹在**场地坐标系**里生成，
